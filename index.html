@@ -75,6 +75,14 @@ nav{flex:1;padding:10px 0;}
 .img-slot img{width:100%;height:100%;object-fit:cover;}
 .img-cover-badge{position:absolute;top:6px;left:6px;background:var(--green);color:#03311A;font-size:8px;font-weight:800;padding:2px 7px;border-radius:4px;}
 .img-del{position:absolute;top:6px;right:6px;width:24px;height:24px;border-radius:50%;background:rgba(0,0,0,0.6);border:none;color:#fff;cursor:pointer;font-size:14px;display:flex;align-items:center;justify-content:center;}
+.img-actions{position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:space-between;gap:4px;padding:4px 5px;background:linear-gradient(transparent,rgba(0,0,0,.75));}
+.img-actions button{background:rgba(255,255,255,.16);border:none;color:#fff;border-radius:6px;min-width:26px;height:24px;font-size:12px;cursor:pointer;padding:0 6px;}
+.img-actions button:disabled{opacity:.3;cursor:default;}
+.img-broken{background:rgba(192,57,43,.12);}
+.img-broken::after{content:"Photo unavailable";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--sub);}
+.logo-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;}
+.logo-prev{width:72px;height:72px;border-radius:50%;overflow:hidden;border:1px solid var(--bdr);display:flex;align-items:center;justify-content:center;font-size:28px;background:rgba(255,255,255,.04);flex-shrink:0;}
+.logo-prev img{width:100%;height:100%;object-fit:cover;}
 .img-add{aspect-ratio:4/3;border-radius:10px;border:1.5px dashed var(--bdr);display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;gap:6px;background:rgba(255,255,255,0.02);}
 .img-add span{font-size:24px;}
 .img-add p{font-size:10px;color:var(--sub);font-weight:600;}
@@ -151,11 +159,16 @@ td{padding:10px 12px;border-bottom:1px solid rgba(255,255,255,0.04);vertical-ali
           <select id="reg-cat">
             <option value="health">Health</option>
             <option value="food">Food & Restaurant</option>
-            <option value="travel">Tourism & Travel</option>
             <option value="housing">Housing</option>
-            <option value="school">Schools & Agencies</option>
+            <option value="school">Schools</option>
             <option value="agency">Admission Agency</option>
             <option value="language">Language School</option>
+            <option value="travel">Tourism & Travel</option>
+            <option value="market">Markets & Shopping</option>
+            <option value="beauty">Beauty & Wellness</option>
+            <option value="finance">Finance</option>
+            <option value="jobs">Jobs & Careers</option>
+            <option value="transport">Transport</option>
           </select>
         </div>
         <div class="form-group"><label>City *</label><input type="text" id="reg-city" placeholder="Cairo, Egypt"/></div>
@@ -169,6 +182,19 @@ td{padding:10px 12px;border-bottom:1px solid rgba(255,255,255,0.04);vertical-ali
       <button class="btn btn-primary" id="btn-register">Submit Application →</button>
       <p style="font-size:11px;color:var(--sub);text-align:center;margin-top:10px;"><button class="link-btn" id="go-login" style="font-size:11px;">Already registered? Sign in</button></p>
     </div>
+        <div id="verify-panel" class="hidden" style="margin-top:6px;">
+          <div style="font-weight:800;font-size:15px;margin-bottom:4px;">Verify your email</div>
+          <div id="verify-info" style="font-size:12px;color:var(--sub);line-height:1.6;margin-bottom:12px;"></div>
+          <div class="form-group">
+            <label>6-digit code</label>
+            <input type="text" id="reg-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="······" aria-label="6-digit verification code" style="letter-spacing:10px;text-align:center;font-size:22px;font-weight:800;"/>
+          </div>
+          <button class="btn btn-primary" id="btn-verify" style="width:100%;justify-content:center;">Verify &amp; submit →</button>
+          <div style="display:flex;justify-content:space-between;margin-top:10px;font-size:12px;">
+            <button type="button" id="btn-resend" style="background:none;border:none;color:var(--green);font-weight:700;cursor:pointer;padding:0;font-family:inherit;">Resend code</button>
+            <button type="button" id="btn-reg-back" style="background:none;border:none;color:var(--sub);font-weight:600;cursor:pointer;padding:0;font-family:inherit;">Wrong email?</button>
+          </div>
+        </div>
   </div>
 </div>
 
@@ -280,30 +306,101 @@ $('btn-login').addEventListener('click', async()=>{
   await loadApp();
 });
 
+// ── EMAIL VERIFICATION BEFORE REGISTRATION ───────────────────────────────────
+// The email must be proven (6-digit code) before the account or business record exists.
+let REG_TIMER=null,REG_VERIFYING=false;
+const REG_BTN='Submit Application →';
+async function sendEmail(to,template,data){
+  try{
+    // The email function only accepts signed-in users: use this user's own session token
+    const{data:s}=await sb.auth.getSession();
+    const token=s&&s.session&&s.session.access_token;
+    if(!token) return;
+    await fetch(SUPA_URL+'/functions/v1/send-email',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify({to,template,data:data||{}})});
+  }catch(err){devWarn('email not sent:',err&&err.message);}
+}
+function regCooldown(sec){
+  clearInterval(REG_TIMER);const b=$('btn-resend');let n=sec;
+  const tick=()=>{if(n>0){b.disabled=true;b.textContent='Resend code in '+n+'s';n--;}else{clearInterval(REG_TIMER);b.disabled=false;b.textContent='Resend code';}};
+  tick();REG_TIMER=setInterval(tick,1000);
+}
+function regVerifyUI(on){
+  $('reg-panel').classList.toggle('hidden',on);
+  $('verify-panel').classList.toggle('hidden',!on);
+  $('auth-email').disabled=on;$('auth-pass').disabled=on;
+}
+async function sendRegCode(){
+  const email=$('auth-email').value.trim().toLowerCase();
+  const{error}=await sb.auth.signInWithOtp({email,options:{shouldCreateUser:true,data:{name:$('reg-name').value.trim()}}});
+  if(error){
+    const w=/(\d+)\s*seconds?/i.exec(error.message||'');
+    if(error.status===429||w||/rate/i.test(error.message||'')){const s=w?+w[1]:60;regCooldown(s);throw new Error('Please wait '+s+' seconds before asking for another code.');}
+    throw new Error("We couldn't send the code. Check the email address and try again.");
+  }
+  regCooldown(60);
+}
+async function completeRegistration(user,justVerified){
+  const name=$('reg-name').value.trim(),city=$('reg-city').value.trim();
+  const email=$('auth-email').value.trim().toLowerCase(),pass=$('auth-pass').value;
+  const cat=$('reg-cat').value,desc=$('reg-desc').value.trim(),docs=$('reg-docs').files;
+  // A brand-new account chooses its password now. An older account keeps the password it already has.
+  const confirmedAt=new Date(user.email_confirmed_at||user.confirmed_at||Date.now()).getTime();
+  if(justVerified&&Date.now()-confirmedAt<5*60*1000){
+    const{error}=await sb.auth.updateUser({password:pass,data:{name}});
+    if(error) throw new Error(/weak|short|least|character/i.test(error.message||'')?'Please choose a stronger password (8+ characters).':"We couldn't save your password. Please try again.");
+  }
+  // never create a second business for the same login
+  const{data:existing}=await sb.from('business_accounts').select('id').eq('user_id',user.id).limit(1);
+  if(existing&&existing[0]){await loadApp();return;}
+  const{data:biz,error:bizErr}=await sb.from('business_accounts').insert({user_id:user.id,name,email,category:cat,city,description:desc,status:'pending',kyc_status:'submitted',commission_rate:12}).select().single();
+  if(bizErr) throw bizErr;
+  for(const doc of docs){
+    const fp=`kyc/${biz.id}/${Date.now()}_${String(doc.name).replace(/[^a-zA-Z0-9._-]/g,'_')}`;
+    await sb.storage.from('kyc-documents').upload(fp,doc);
+    await sb.from('kyc_documents').insert({business_id:biz.id,document_type:doc.name,file_path:fp,status:'pending'});
+  }
+  // Welcome email: tells them they registered and that the application is under review
+  sendEmail(user.email||email,'business_registered',{name,category:cat,ref:String(biz.id).slice(0,8).toUpperCase()});
+  await loadApp();
+}
 $('btn-register').addEventListener('click', async()=>{
-  const name=$('reg-name').value.trim(), city=$('reg-city').value.trim();
-  const email=$('auth-email').value.trim(), pass=$('auth-pass').value;
-  const cat=$('reg-cat').value, desc=$('reg-desc').value.trim();
+  $('auth-error').classList.add('hidden');
+  const name=$('reg-name').value.trim(),city=$('reg-city').value.trim();
+  const email=$('auth-email').value.trim().toLowerCase(),pass=$('auth-pass').value;
   const docs=$('reg-docs').files;
   if(!name||!email||!pass||!city){showAuthErr("Fill all required fields.");return;}
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){showAuthErr("Enter a valid email address.");return;}
+  if(pass.length<8){showAuthErr("Password must be at least 8 characters.");return;}
   if(!$('reg-agree').checked){showAuthErr("Please agree to the terms.");return;}
   if(!docs.length){showAuthErr("Upload at least one KYC document.");return;}
-  $('btn-register').textContent='Submitting…';
+  $('btn-register').disabled=true;$('btn-register').textContent='Checking…';
   try{
-    const{data:authData,error:signErr}=await sb.auth.signUp({email,password:pass});
-    if(signErr&&!signErr.message.includes('already'))throw signErr;
-    await sb.auth.signInWithPassword({email,password:pass});
-    const uid=(await sb.auth.getUser()).data.user.id;
-    const{data:biz,error:bizErr}=await sb.from('business_accounts').insert({user_id:uid,name,email,category:cat,city,description:desc,status:'pending',kyc_status:'submitted',commission_rate:12}).select().single();
-    if(bizErr)throw bizErr;
-    for(const doc of docs){
-      const fp=`kyc/${biz.id}/${Date.now()}_${String(doc.name).replace(/[^a-zA-Z0-9._-]/g,'_')}`;
-      await sb.storage.from('kyc-documents').upload(fp,doc);
-      await sb.from('kyc_documents').insert({business_id:biz.id,document_type:doc.name,file_path:fp,status:'pending'});
-    }
-    await loadApp();
-  }catch(e){showAuthErr(e.message);$('btn-register').textContent='Submit Application →';}
+    // Already verified in this browser (e.g. retrying after a failed submission): no new code needed
+    const{data:cu}=await sb.auth.getUser();
+    if(cu&&cu.user&&cu.user.email&&cu.user.email.toLowerCase()===email){await completeRegistration(cu.user,false);return;}
+    await sendRegCode();
+    regVerifyUI(true);$('reg-code').value='';$('reg-code').focus();
+    $('verify-info').textContent='We sent a 6-digit code to '+email+'. It can take a minute — check your spam folder too.';
+  }catch(e){showAuthErr(e.message);}
+  finally{$('btn-register').disabled=false;$('btn-register').textContent=REG_BTN;}
 });
+async function verifyRegCode(){
+  if(REG_VERIFYING) return;
+  $('auth-error').classList.add('hidden');
+  const email=$('auth-email').value.trim().toLowerCase(),token=$('reg-code').value.replace(/\D/g,'');
+  if(token.length!==6){showAuthErr('Enter the 6-digit code from your email.');return;}
+  REG_VERIFYING=true;$('btn-verify').disabled=true;$('btn-verify').textContent='Checking…';
+  try{
+    const{data,error}=await sb.auth.verifyOtp({email,token,type:'email'});
+    if(error||!data||!data.user) throw new Error('That code is wrong or has expired. Check it, or request a new one.');
+    await completeRegistration(data.user,true);
+  }catch(e){showAuthErr(e.message);}
+  finally{REG_VERIFYING=false;$('btn-verify').disabled=false;$('btn-verify').innerHTML='Verify &amp; submit →';}
+}
+$('btn-verify').addEventListener('click',verifyRegCode);
+$('reg-code').addEventListener('input',()=>{const v=$('reg-code').value.replace(/\D/g,'').slice(0,6);$('reg-code').value=v;if(v.length===6) verifyRegCode();});
+$('btn-resend').addEventListener('click',async()=>{try{await sendRegCode();$('verify-info').textContent='A new code is on its way.';}catch(e){showAuthErr(e.message);}});
+$('btn-reg-back').addEventListener('click',()=>{clearInterval(REG_TIMER);regVerifyUI(false);$('auth-error').classList.add('hidden');});
 
 function showAuthErr(msg){ const e=$('auth-error'); e.textContent=msg; e.classList.remove('hidden'); }
 
@@ -362,10 +459,29 @@ function navigate(page){
 }
 
 // ── DASHBOARD ─────────────────────────────────────────────────────────────────
+// ── PAYMENT STATUS: held → released → paid out (or on hold) ──────────────────
+const payStatus=(b)=>b.payout_status||(b.status==='completed'?'released':'held');
+const PAY_LABEL={held:'🔒 Held',released:'✅ Released',paid_out:'💸 Paid out',disputed:'⚠️ On hold'};
+const PAY_PILL={held:'gold',released:'green',paid_out:'green',disputed:'red'};
+function moneyTotals(){
+  const t={held:0,released:0,paid_out:0,disputed:0};
+  BOOKINGS.filter(b=>b.payment_status==='paid').forEach(b=>{t[payStatus(b)]+=Number(b.payout_amount)||0;});
+  return t;
+}
+function payPill(b){
+  if(b.payment_status!=='paid') return `<span class="pill pill-gray">Unpaid</span>`;
+  const s=payStatus(b);
+  const small=(t)=>`<div style="font-size:9px;color:var(--sub);margin-top:3px;">${t}</div>`;
+  const note=s==='paid_out'?small((b.paid_out_at?esc(new Date(b.paid_out_at).toLocaleDateString()):'')+(b.payout_reference?' · Ref '+esc(b.payout_reference):'')):
+             s==='released'?small('Xairod is sending it to you'):
+             s==='disputed'?small('Under review'):small('Waiting for the customer to confirm');
+  return `<span class="pill pill-${PAY_PILL[s]}">${PAY_LABEL[s]}</span>${note}`;
+}
+
 function renderDashboard(c){
   const pending=REQUESTS.filter(r=>r.status==='open').length;
   const active=BOOKINGS.filter(b=>b.status==='in_progress').length;
-  const earned=BOOKINGS.filter(b=>b.payment_status==='paid').reduce((s,b)=>s+(b.payout_amount||0),0);
+  const totals=moneyTotals();
   const statusAlert=BIZ.status==='active'
     ?`<div class="alert alert-success">✓ Your listing is live on xairod.com</div>`
     :`<div class="alert alert-warn">⏳ Under review — expected approval within 24h. You can upload photos and add services now.</div>`;
@@ -374,7 +490,19 @@ function renderDashboard(c){
     <div class="grid-3">
       <div class="stat-card" onclick="navigate('requests')"><div class="stat-num">${pending}</div><div class="stat-label">📥 New Requests</div></div>
       <div class="stat-card" onclick="navigate('bookings')"><div class="stat-num">${active}</div><div class="stat-label">✅ Active Jobs</div></div>
-      <div class="stat-card" onclick="navigate('payouts')"><div class="stat-num">${fmt(earned)}</div><div class="stat-label">💰 NGN Earned</div></div>
+      <div class="stat-card" onclick="navigate('payouts')"><div class="stat-num">${fmt(totals.paid_out)}</div><div class="stat-label">💸 NGN Paid out</div></div>
+    </div>
+    <div class="card">
+      <div class="card-title">💰 Your money</div>
+      <div class="grid-4">
+        ${[['🔒','Held in escrow',totals.held,'Customer paid — waiting for their confirmation'],['✅','Released',totals.released,'Confirmed — Xairod is sending it to you'],['💸','Paid out',totals.paid_out,'Sent to your bank account'],['⚠️','On hold',totals.disputed,'A problem was reported — under review']].map(([icon,title,amt,sub])=>`
+          <button onclick="navigate('payouts')" style="background:rgba(255,255,255,0.03);border:1px solid var(--bdr);border-radius:10px;padding:14px 12px;text-align:left;cursor:pointer;color:var(--txt);">
+            <div style="font-size:18px;margin-bottom:4px;">${icon}</div>
+            <div style="font-family:'Fraunces',serif;font-size:16px;font-weight:900;">${fmt(amt)} <span style="font-size:10px;font-weight:600;">NGN</span></div>
+            <div style="font-size:11px;font-weight:700;margin:2px 0;">${title}</div>
+            <div style="font-size:10px;color:var(--sub);">${sub}</div>
+          </button>`).join('')}
+      </div>
     </div>
     <div class="card">
       <div class="card-title">⚡ Complete Your Profile</div>
@@ -458,7 +586,7 @@ async function submitQuote(reqId){
 // ── BOOKINGS ──────────────────────────────────────────────────────────────────
 function renderBookings(c){
   if(!BOOKINGS.length){c.innerHTML=`<div class="empty"><div class="empty-icon">✅</div><div class="empty-title">No bookings yet</div><div class="empty-sub">Paid bookings appear here</div></div>`;return;}
-  c.innerHTML=`<table><thead><tr><th>Service</th><th>Amount</th><th>Payout</th><th>Status</th><th>Action</th></tr></thead><tbody id="bookings-body"></tbody></table>`;
+  c.innerHTML=`<div class="alert alert-success" style="margin-bottom:14px;">After a customer pays, send them your agreement and any documents in <strong>Messages</strong> (use the 📎 button). When everything is delivered tap <strong>Mark Complete</strong> — the customer then confirms and the money is released to you.</div><table><thead><tr><th>Service</th><th>Amount</th><th>You receive</th><th>Payment</th><th>Status</th><th>Action</th></tr></thead><tbody id="bookings-body"></tbody></table>`;
   const tbody=$('bookings-body');
   BOOKINGS.forEach(b=>{
     const tr=document.createElement('tr');
@@ -466,8 +594,9 @@ function renderBookings(c){
       <td style="max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(b.listing_name||b.service_description?.slice(0,30)||'—')}</td>
       <td style="font-weight:700;color:var(--green);">${fmt(b.gross_amount)} NGN</td>
       <td style="font-size:11px;color:var(--sub);">${fmt(b.payout_amount)}</td>
+      <td>${payPill(b)}</td>
       <td><span class="pill pill-${b.status==='completed'?'green':b.status==='in_progress'?'gold':'gray'}">${esc(b.status||'—')}</span></td>
-      <td>${b.status==='in_progress'?`<button class="btn btn-primary btn-sm" onclick="markComplete('${b.id}','${b.user_id}')">Mark Complete</button>`:''}${b.confirmation_code?`<div style="font-size:9px;color:var(--green);margin-top:4px;">Code: ${esc(b.confirmation_code)}</div>`:''}</td>
+      <td>${b.status==='in_progress'?`<button class="btn btn-primary btn-sm" onclick="markComplete('${b.id}','${b.user_id}')">Mark Complete</button>`:''}${b.status==='awaiting_confirmation'?`<div style="font-size:9px;color:var(--sub);margin-top:4px;">Waiting for the customer to confirm</div>`:''}</td>
     `;
     tbody.appendChild(tr);
   });
@@ -475,9 +604,10 @@ function renderBookings(c){
 
 async function markComplete(bookingId,userId){
   const code='XR-CONF-'+Math.floor(100000+Math.random()*900000);
-  await sb.from('bookings').update({status:'awaiting_confirmation',confirmation_code:code,completed_at:new Date().toISOString()}).eq('id',bookingId);
-  await sb.from('notifications').insert({user_id:userId,icon:'🎉',message:`${BIZ.name} completed your service! Enter code ${code} to confirm and release payment.`,type:'completion',metadata:{booking_id:bookingId,code}});
-  showToast('Marked complete. Confirmation code sent to customer.');
+  const{error}=await sb.from('bookings').update({status:'awaiting_confirmation',confirmation_code:code,completed_at:new Date().toISOString()}).eq('id',bookingId);
+  if(error){showToast('Could not update the booking: '+error.message,'error');return;}
+  await sb.from('notifications').insert({user_id:userId,icon:'✅',message:`${BIZ.name} marked your service as complete. Open My Requests and tap “Service completed — release payment” once you have received everything (agreement, documents and the service itself).`,type:'completion',metadata:{booking_id:bookingId}});
+  showToast('Marked complete. The customer was asked to confirm so your payment can be released.');
   await refreshData();navigate('bookings');
 }
 
@@ -488,7 +618,7 @@ async function renderServices(c){
   SERVICES=data||[];
   c.innerHTML=`
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;">
-      <p style="font-size:11px;color:var(--sub);">Services appear on your Xairod listing</p>
+      <p style="font-size:11px;color:var(--sub);">Customers see these as options on your Xairod listing — with photos, location and price — and can reserve and pay.</p>
       <button class="btn btn-primary btn-sm" onclick="openAddService()">+ Add Service</button>
     </div>
     <div id="services-list"></div>`;
@@ -497,54 +627,112 @@ async function renderServices(c){
 function renderServicesList(){
   const c=$('services-list');
   if(!c) return;
-  if(!SERVICES.length){c.innerHTML=`<div class="empty"><div class="empty-icon">🛎️</div><div class="empty-title">No services yet</div><div class="empty-sub">Add services with prices</div></div>`;return;}
+  if(!SERVICES.length){c.innerHTML=`<div class="empty"><div class="empty-icon">🛠️</div><div class="empty-title">No services yet</div><div class="empty-sub">Add apartments, houses or services with photos and prices</div></div>`;return;}
   c.innerHTML='';
   SERVICES.forEach(svc=>{
+    const imgs=Array.isArray(svc.images)?svc.images.filter(u=>typeof u==='string'):[];
+    const parts=[Number(svc.rent_price)>0?'House '+fmt(svc.rent_price):'',Number(svc.insurance_price)>0?'Insurance '+fmt(svc.insurance_price):'',Number(svc.agency_fee)>0?'Agency '+fmt(svc.agency_fee):''].filter(Boolean);
     const d=document.createElement('div');
     d.className='card';d.style.display='flex';d.style.alignItems='center';d.style.gap='14px';
     d.innerHTML=`
-      <div style="flex:1;">
+      ${imgs[0]?`<img src="${esc(safeUrl(imgs[0]))}" alt="" loading="lazy" style="width:72px;height:72px;object-fit:cover;border-radius:10px;flex-shrink:0;"/>`:`<div style="width:72px;height:72px;border-radius:10px;flex-shrink:0;background:rgba(255,255,255,0.04);border:1px dashed var(--bdr);display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--sub);text-align:center;padding:4px;">No photos yet</div>`}
+      <div style="flex:1;min-width:0;">
         <div style="display:flex;gap:8px;align-items:center;margin-bottom:3px;">
           <span style="font-size:13px;font-weight:700;">${esc(svc.name)}</span>
           <span class="pill pill-${svc.available?'green':'gray'}">${svc.available?'Live':'Hidden'}</span>
         </div>
+        ${svc.location?`<div style="font-size:11px;color:var(--sub);margin-bottom:3px;">📍 ${esc(svc.location)}</div>`:''}
         ${svc.description?`<div style="font-size:11px;color:var(--sub);margin-bottom:4px;">${esc(svc.description)}</div>`:''}
-        <span style="font-family:'Fraunces',serif;font-size:16px;font-weight:900;color:var(--green);">${fmt(svc.price)} ${svc.currency||'NGN'}</span>
-        ${svc.duration_mins>0?`<span style="font-size:10px;color:var(--sub);margin-left:8px;">· ${svc.duration_mins<60?svc.duration_mins+'min':Math.floor(svc.duration_mins/60)+'h'}</span>`:''}
+        <span style="font-family:'Fraunces',serif;font-size:16px;font-weight:900;color:var(--green);">${fmt(svc.price)} ${esc(svc.currency||'NGN')}</span>
+        ${parts.length?`<div style="font-size:10px;color:var(--sub);margin-top:2px;">${esc(parts.join(' · '))}</div>`:''}
+        ${imgs.length?`<div style="font-size:10px;color:var(--sub);margin-top:2px;">${imgs.length} photo${imgs.length===1?'':'s'}</div>`:''}
       </div>
-      <button class="btn btn-outline btn-sm" onclick="toggleService('${svc.id}',${svc.available})">${svc.available?'Hide':'Show'}</button>
-      <button class="btn btn-danger btn-sm" onclick="deleteService('${svc.id}')">Delete</button>`;
+      <button class="btn btn-primary btn-sm" onclick="openServicePhotos('${esc(svc.id)}')">📷 Photos</button>
+      <button class="btn btn-outline btn-sm" onclick="toggleService('${esc(svc.id)}',${svc.available})">${svc.available?'Hide':'Show'}</button>
+      <button class="btn btn-danger btn-sm" onclick="deleteService('${esc(svc.id)}')">Delete</button>`;
     c.appendChild(d);
   });
 }
-function openAddService(){
+
+// ── Fees (read from the database so the screen always matches what customers are charged) ──
+let PRICING=null;
+async function loadPricing(){
+  if(PRICING) return PRICING;
+  let p=null;
+  try{const{data}=await sb.rpc('get_pricing');if(data&&data.customer_fee_pct!=null) p=data;}catch(e){}
+  PRICING=p||{customer_fee_pct:5,business_commission_pct:7};
+  return PRICING;
+}
+const num=(id)=>{const v=parseFloat(($(id)&&$(id).value)||'');return isFinite(v)&&v>0?v:0;};
+function updateSvcPreview(){
+  const box=$('svc-preview');if(!box||!PRICING) return;
+  const housing=BIZ.category==='housing';
+  const base=housing?(num('s-rent')+num('s-ins')+num('s-agency')):num('s-price');
+  const feePct=housing?Number(PRICING.customer_fee_pct):0;
+  const commPct=housing?Number(PRICING.business_commission_pct):Number(BIZ.commission_rate||12);
+  const fee=Math.round(base*feePct/100),comm=Math.round(base*commPct/100);
+  const cur=($('s-currency')&&$('s-currency').value)||'NGN';
+  box.innerHTML=base>0?`
+    <div style="display:flex;justify-content:space-between;"><span>Your total price</span><b>${fmt(base)} ${cur}</b></div>
+    ${feePct>0?`<div style="display:flex;justify-content:space-between;"><span>+ Xairod service fee for the customer (${feePct}%)</span><b>${fmt(fee)} ${cur}</b></div>`:''}
+    <div style="display:flex;justify-content:space-between;"><span>Customer pays</span><b>${fmt(base+fee)} ${cur}</b></div>
+    <div style="display:flex;justify-content:space-between;color:var(--sub);"><span>Xairod commission from you (${commPct}%)</span><b>− ${fmt(comm)} ${cur}</b></div>
+    <div style="display:flex;justify-content:space-between;border-top:1px solid var(--bdr);margin-top:5px;padding-top:5px;color:var(--green);"><span><b>You receive</b></span><b>${fmt(base-comm)} ${cur}</b></div>`
+    :`<span style="color:var(--sub);">Enter the price to see what the customer pays and what you receive.</span>`;
+}
+async function openAddService(){
+  await loadPricing();
+  const housing=BIZ.category==='housing';
   showModal(`
-    <div class="modal-title">Add Service</div>
-    <div class="form-group"><label>Service Name *</label><input type="text" id="s-name" placeholder="e.g. Full Admission Package"/></div>
-    <div class="form-group"><label>Description</label><textarea id="s-desc" rows="2" placeholder="What's included?"></textarea></div>
-    <div class="grid-2">
-      <div class="form-group"><label>Price *</label><input type="number" id="s-price" placeholder="50000"/></div>
-      <div class="form-group"><label>Currency</label><select id="s-currency"><option value="NGN">NGN (₦)</option><option value="EGP">EGP</option><option value="USD">USD</option></select></div>
-    </div>
-    <div class="form-group"><label>Duration</label>
+    <div class="modal-title">${housing?'Add a place (apartment / house)':'Add Service'}</div>
+    <div class="form-group"><label>${housing?'Name *':'Service Name *'}</label><input type="text" id="s-name" placeholder="${housing?'e.g. 2-Bedroom Apartment, 5th District':'e.g. Full Admission Package'}"/></div>
+    <div class="form-group"><label>Location / address</label><input type="text" id="s-loc" placeholder="e.g. 5th District, Nasr City, Cairo"/></div>
+    <div class="form-group"><label>Description</label><textarea id="s-desc" rows="2" placeholder="${housing?'Furnished? Floor? Rooms? What is included?':'What\'s included?'}"></textarea></div>
+    ${housing?`
+    <div class="grid-3">
+      <div class="form-group"><label>House / rent price *</label><input type="number" id="s-rent" placeholder="1000000" oninput="updateSvcPreview()"/></div>
+      <div class="form-group"><label>Insurance</label><input type="number" id="s-ins" placeholder="50000" oninput="updateSvcPreview()"/></div>
+      <div class="form-group"><label>Agency / service fee</label><input type="number" id="s-agency" placeholder="100000" oninput="updateSvcPreview()"/></div>
+    </div>`:`
+    <div class="form-group"><label>Price *</label><input type="number" id="s-price" placeholder="50000" oninput="updateSvcPreview()"/></div>`}
+    <div class="form-group"><label>Currency</label><select id="s-currency" onchange="updateSvcPreview()"><option value="NGN">NGN (₦)</option><option value="EGP">EGP</option><option value="USD">USD</option></select></div>
+    <div id="svc-preview" style="font-size:12px;line-height:1.7;background:rgba(255,255,255,0.03);border:1px solid var(--bdr);border-radius:10px;padding:10px 12px;margin-bottom:12px;"></div>
+    ${housing?'':`<div class="form-group"><label>Duration</label>
       <select id="s-dur"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="90">1.5h</option><option value="120">2h</option><option value="180">3h</option><option value="240">4h</option><option value="480">8h</option><option value="1440">Full day</option><option value="0">N/A</option></select>
-    </div>
+    </div>`}
+    <div style="font-size:11px;color:var(--sub);margin-bottom:12px;">Next you will add photos so customers can see it.</div>
     <div style="display:flex;gap:10px;">
       <button class="btn btn-outline btn-sm" onclick="closeModal()" style="flex:1;">Cancel</button>
-      <button class="btn btn-primary btn-sm" onclick="addService()" style="flex:2;">Add Service →</button>
+      <button class="btn btn-primary btn-sm" onclick="addService()" style="flex:2;">Save & add photos →</button>
     </div>
   `);
+  updateSvcPreview();
 }
 async function addService(){
-  const name=$('s-name').value.trim(),price=$('s-price').value;
-  if(!name||!price){showToast('Name and price required','error');return;}
-  const{data}=await sb.from('services').insert({business_id:BIZ.id,listing_id:BIZ.listing_id||null,name,description:$('s-desc').value,price:parseFloat(price),currency:$('s-currency').value,duration_mins:parseInt($('s-dur').value),available:true}).select().single();
-  if(data){
-    SERVICES.unshift(data);
-    if(BIZ.listing_id){const allS=SERVICES.map(s=>({name:s.name,price:s.price,currency:s.currency,duration_mins:s.duration_mins}));await sb.from('listings').update({services:allS}).eq('id',BIZ.listing_id);}
-    renderServicesList();
+  const housing=BIZ.category==='housing';
+  const name=$('s-name').value.trim();
+  const rent=housing?num('s-rent'):0,ins=housing?num('s-ins'):0,agency=housing?num('s-agency'):0;
+  const base=housing?(rent+ins+agency):num('s-price');
+  if(!name){showToast('Please enter a name','error');return;}
+  if(housing&&!(rent>0)){showToast('Enter the house / rent price','error');return;}
+  if(!(base>0)){showToast('Enter a valid price','error');return;}
+  const row={business_id:BIZ.id,listing_id:BIZ.listing_id||null,name,description:$('s-desc').value,price:base,currency:$('s-currency').value,duration_mins:housing?0:parseInt($('s-dur').value),available:true,
+    location:($('s-loc')&&$('s-loc').value.trim())||null,images:[],
+    ...(housing?{rent_price:rent,insurance_price:ins,agency_fee:agency}:{})};
+  let res=await sb.from('services').insert(row).select().single();
+  let advanced=true;
+  if(res.error&&/images|location|rent_price|insurance_price|agency_fee|column/i.test(res.error.message||'')){
+    // the database update (stage5-items-and-payments.sql) has not been run yet
+    advanced=false;
+    const{images,location,rent_price,insurance_price,agency_fee,...plain}=row;
+    res=await sb.from('services').insert(plain).select().single();
   }
-  closeModal();showToast('Service added — live on Xairod');
+  if(res.error||!res.data){showToast('Could not add it: '+((res.error&&res.error.message)||'unknown error'),'error');return;}
+  const data=res.data;SERVICES.unshift(data);
+  if(BIZ.listing_id){const allS=SERVICES.map(s=>({name:s.name,price:s.price,currency:s.currency,duration_mins:s.duration_mins}));await sb.from('listings').update({services:allS}).eq('id',BIZ.listing_id);}
+  renderServicesList();closeModal();
+  if(advanced){showToast('Saved — now add photos so customers can see it');openServicePhotos(data.id);}
+  else showToast('Saved. Photos, location and the price breakdown need the database update (stage5-items-and-payments.sql).','warn');
 }
 async function toggleService(id,current){
   await sb.from('services').update({available:!current}).eq('id',id);
@@ -556,6 +744,87 @@ async function deleteService(id){
   await sb.from('services').delete().eq('id',id);
   SERVICES=SERVICES.filter(s=>s.id!==id);
   renderServicesList();showToast('Service deleted','error');
+}
+
+// ── PHOTOS FOR ONE OPTION (apartment / house / service) ───────────────────────
+let SP={id:null,images:[]};
+function openServicePhotos(id){
+  const svc=SERVICES.find(s=>s.id===id);if(!svc) return;
+  SP={id,images:Array.isArray(svc.images)?svc.images.filter(u=>typeof u==='string'):[]};
+  showModal(`
+    <div class="modal-title">Photos · ${esc(svc.name)}</div>
+    <div style="font-size:11px;color:var(--sub);margin-bottom:12px;">Add clear photos of this place or service — up to ${MAX_PHOTOS}. The first photo is the cover customers see first. JPG, PNG or WebP; they are resized automatically.</div>
+    <div class="img-grid" id="sp-grid"></div>
+    <button class="btn btn-primary btn-sm" onclick="closeModal()" style="width:100%;margin-top:14px;">Done</button>`);
+  spRender();
+}
+function spRender(){
+  const g=$('sp-grid');if(!g) return;g.replaceChildren();
+  SP.images.forEach((url,i)=>{
+    const slot=document.createElement('div');slot.className='img-slot';
+    const im=document.createElement('img');im.src=safeUrl(url);im.alt='Photo '+(i+1);im.loading='lazy';
+    im.addEventListener('error',()=>{im.style.display='none';slot.classList.add('img-broken');});
+    slot.appendChild(im);
+    if(i===0){const bd=document.createElement('div');bd.className='img-cover-badge';bd.textContent='COVER';slot.appendChild(bd);}
+    const del=document.createElement('button');del.type='button';del.className='img-del';del.textContent='×';del.title='Remove photo';del.setAttribute('aria-label','Remove photo');
+    del.addEventListener('click',()=>spDel(i));slot.appendChild(del);
+    const bar=document.createElement('div');bar.className='img-actions';
+    bar.appendChild(mkBtn('◀','Move earlier',()=>spMove(i,-1),i===0));
+    bar.appendChild(mkBtn('★','Make cover',()=>spCover(i),i===0));
+    bar.appendChild(mkBtn('▶','Move later',()=>spMove(i,1),i===SP.images.length-1));
+    slot.appendChild(bar);g.appendChild(slot);
+  });
+  if(SP.images.length<MAX_PHOTOS){
+    const add=document.createElement('label');add.className='img-add';
+    const inp=document.createElement('input');inp.type='file';inp.accept='image/jpeg,image/png,image/webp';inp.style.display='none';
+    inp.addEventListener('change',()=>spUpload(inp));
+    const sp=document.createElement('span');sp.textContent='＋';const p=document.createElement('p');p.textContent='Add Photo';
+    add.append(inp,sp,p);g.appendChild(add);
+  }
+}
+async function spPersist(next){
+  const{error}=await sb.from('services').update({images:next}).eq('id',SP.id).eq('business_id',BIZ.id);
+  if(error) throw error;
+  SP.images=next;SERVICES=SERVICES.map(s=>s.id===SP.id?{...s,images:next}:s);renderServicesList();
+}
+async function spUpload(input){
+  const file=input.files&&input.files[0];input.value='';
+  if(!file) return;
+  if(SP.images.length>=MAX_PHOTOS){showToast('Maximum '+MAX_PHOTOS+' photos','error');return;}
+  let uploaded=null;
+  try{
+    showToast('Optimising…','warn');
+    const p=await prepareImage(file,1600);
+    const fp=`${BIZ.id}/services/${crypto.randomUUID()}.${p.ext}`;
+    const{error}=await sb.storage.from('listing-images').upload(fp,p.blob,{upsert:false,contentType:p.type,cacheControl:'31536000'});
+    if(error) throw error;
+    uploaded=sb.storage.from('listing-images').getPublicUrl(fp).data.publicUrl;
+    await spPersist([...SP.images,uploaded]);
+    showToast('Photo added ✓');
+  }catch(err){
+    if(uploaded) removeObjects([uploaded]).catch(()=>{});
+    showToast(err&&err.message?err.message:'Upload failed','error');
+  }
+  spRender();
+}
+async function spDel(i){
+  const url=SP.images[i];if(!url) return;
+  if(!confirm('Remove this photo?')) return;
+  try{await spPersist(SP.images.filter((_,k)=>k!==i));removeObjects([url]).catch(()=>{});showToast('Photo removed');}
+  catch(err){showToast('Could not remove the photo','error');}
+  spRender();
+}
+async function spMove(i,dir){
+  const j=i+dir;if(j<0||j>=SP.images.length) return;
+  const n=SP.images.slice();[n[i],n[j]]=[n[j],n[i]];
+  try{await spPersist(n);}catch(err){showToast('Could not reorder','error');}
+  spRender();
+}
+async function spCover(i){
+  if(i<=0) return;
+  const n=SP.images.slice();const[u]=n.splice(i,1);n.unshift(u);
+  try{await spPersist(n);showToast('Cover photo updated ✓');}catch(err){showToast('Could not change the cover','error');}
+  spRender();
 }
 
 // ── AVAILABILITY ──────────────────────────────────────────────────────────────
@@ -654,16 +923,16 @@ async function renderPayouts(c){
   const{data}=await sb.from('business_accounts').select('payout_account').eq('id',BIZ.id).single();
   if(data?.payout_account) bankForm={...bankForm,...data.payout_account};
   const paid=BOOKINGS.filter(b=>b.payment_status==='paid');
-  const earned=paid.reduce((s,b)=>s+(b.payout_amount||0),0);
+  const tot=moneyTotals();
   c.innerHTML=`
     <div class="grid-3">
-      <div class="stat-card"><div class="stat-num">${fmt(earned)}</div><div class="stat-label">NGN Total Earned</div></div>
-      <div class="stat-card"><div class="stat-num">${paid.length}</div><div class="stat-label">Completed Jobs</div></div>
-      <div class="stat-card"><div class="stat-num">${BIZ.commission_rate||12}%</div><div class="stat-label">Commission Rate</div></div>
+      <div class="stat-card"><div class="stat-num">${fmt(tot.paid_out)}</div><div class="stat-label">NGN Paid out to you</div></div>
+      <div class="stat-card"><div class="stat-num">${fmt(tot.released)}</div><div class="stat-label">NGN Released · being sent</div></div>
+      <div class="stat-card"><div class="stat-num">${fmt(tot.held+tot.disputed)}</div><div class="stat-label">NGN Held in escrow</div></div>
     </div>
     <div class="card">
       <div class="card-title">💳 Payout Account Details</div>
-      <div class="alert alert-success" style="margin-bottom:14px;">✅ <strong>Paystack is live.</strong> All transactions via Paystack. Payouts every Friday. Details only visible to Xairod admins.</div>
+      <div class="alert alert-success" style="margin-bottom:14px;">✅ <strong>Paystack is live.</strong> Customers pay through Paystack and Xairod holds the money safely. After the customer confirms the service, Xairod sends it to this account and records the transfer reference here. Details are only visible to Xairod admins.</div>
       <div class="grid-2">
         <div class="form-group"><label>Account Name</label><input type="text" id="bank-name" value="${esc(bankForm.account_name)}" placeholder="As registered with bank"/></div>
         <div class="form-group"><label>Account Number</label><input type="text" id="bank-num" value="${esc(bankForm.account_number)}" placeholder="10-digit NUBAN" maxlength="10"/></div>
@@ -685,6 +954,16 @@ async function renderPayouts(c){
       </div>
       <div class="form-group"><label>Paystack Recipient Code (optional)</label><input type="text" id="bank-code" value="${esc(bankForm.paystack_recipient_code)}" placeholder="RCP_xxxxxxxxxxxx"/></div>
       <button class="btn btn-primary btn-sm" onclick="saveBank()">Save Payout Details</button>
+    </div>
+    <div class="card">
+      <div class="card-title">Payment history</div>
+      ${paid.length?`<table><thead><tr><th>Job</th><th>Paid by customer</th><th>You receive</th><th>Status</th></tr></thead><tbody>
+        ${paid.map(b=>`<tr>
+          <td style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(b.listing_name||'—')}</td>
+          <td>${fmt(b.gross_amount)} NGN</td>
+          <td style="font-weight:700;color:var(--green);">${fmt(b.payout_amount)} NGN</td>
+          <td>${payPill(b)}</td></tr>`).join('')}
+        </tbody></table>`:`<div style="font-size:12px;color:var(--sub);">No payments yet. Paid bookings appear here with their status.</div>`}
     </div>`;
 }
 async function saveBank(){
@@ -695,15 +974,74 @@ async function saveBank(){
 
 // ── MY LISTING ────────────────────────────────────────────────────────────────
 let IMAGES=[];
+// ── PHOTO MANAGER ──────────────────────────────────────────────────────────────
+const MAX_PHOTOS=6;
+let LOGO=null;
+
+// Identify an image by its file signature, not by its name or declared type
+function sniffImageType(buf){
+  const b=new Uint8Array(buf.slice(0,12));
+  if(b[0]===0xFF&&b[1]===0xD8&&b[2]===0xFF) return 'jpeg';
+  if(b[0]===0x89&&b[1]===0x50&&b[2]===0x4E&&b[3]===0x47) return 'png';
+  if(b[0]===0x52&&b[1]===0x49&&b[2]===0x46&&b[3]===0x46&&b[8]===0x57&&b[9]===0x45&&b[10]===0x42&&b[11]===0x50) return 'webp';
+  return null;
+}
+
+// Validate, then resize/compress to WebP (falls back to the original if the browser cannot)
+async function prepareImage(file,maxEdge){
+  if(file.size>15*1024*1024) throw new Error('That image is too large (max 15MB).');
+  const buf=await file.arrayBuffer();
+  const type=sniffImageType(buf);
+  if(!type) throw new Error('That file is not a JPG, PNG or WebP image.');
+  try{
+    const bmp=await createImageBitmap(new Blob([buf],{type:'image/'+type}));
+    const scale=Math.min(1,maxEdge/Math.max(bmp.width,bmp.height));
+    const w=Math.max(1,Math.round(bmp.width*scale)),h=Math.max(1,Math.round(bmp.height*scale));
+    const cv=document.createElement('canvas');cv.width=w;cv.height=h;
+    cv.getContext('2d').drawImage(bmp,0,0,w,h);
+    const blob=await new Promise(r=>cv.toBlob(r,'image/webp',0.82));
+    if(blob&&blob.type==='image/webp'&&blob.size<=5*1024*1024) return{blob,ext:'webp',type:'image/webp'};
+  }catch(err){devWarn('resize skipped:',err&&err.message);}
+  if(file.size>5*1024*1024) throw new Error('This photo is over 5MB and could not be compressed on this device. Try a smaller one.');
+  return{blob:new Blob([buf],{type:'image/'+type}),ext:type==='jpeg'?'jpg':type,type:'image/'+type};
+}
+
+// Save photos + logo. Uses the restricted database function; falls back to the account row only.
+async function saveMedia(){
+  const{error}=await sb.rpc('set_my_listing_media',{p_images:IMAGES,p_logo:LOGO});
+  if(!error) return 'full';
+  devWarn('set_my_listing_media:',error.message);
+  const r=await sb.from('business_accounts').update({images:IMAGES}).eq('id',BIZ.id);
+  if(r.error) throw r.error;
+  return 'partial';
+}
+
+// Remove files from storage — only ever inside this business's own folder
+function removeObjects(urls){
+  const key='/listing-images/';
+  const paths=urls.map(u=>{const x=String(u).indexOf(key);return x>-1?String(u).slice(x+key.length).split('?')[0]:null;})
+                  .filter(p=>p&&p.startsWith(BIZ.id+'/'));
+  return paths.length?sb.storage.from('listing-images').remove(paths):Promise.resolve();
+}
+
 async function renderListing(c){
-  const src=BIZ.listing_id?sb.from('listings').select('images').eq('id',BIZ.listing_id).single():sb.from('business_accounts').select('images').eq('id',BIZ.id).single();
-  const{data}=await src;
-  IMAGES=(data?.images&&Array.isArray(data.images))?data.images:[];
+  // Prefer the public listing; fall back to the business account row
+  let row=null;
+  const{data:lst}=await sb.from('listings').select('*').eq('business_account_id',BIZ.id).limit(1);
+  if(lst&&lst[0]){BIZ.listing_id=lst[0].id;row=lst[0];}
+  if(!row){const{data:ba}=await sb.from('business_accounts').select('*').eq('id',BIZ.id).single();row=ba;}
+  IMAGES=Array.isArray(row&&row.images)?row.images.filter(u=>typeof u==='string'):[];
+  LOGO=(row&&row.logo_url)||null;
   c.innerHTML=`
-    ${BIZ.status==='pending'?`<div class="alert alert-warn">⏳ Under review. Fill details and upload photos now — they go live on approval.</div>`:`<div class="alert alert-success">✓ Your listing is live on xairod.com</div>`}
+    ${BIZ.status==='pending'?`<div class="alert alert-warn">⏳ Under review. Fill details and upload photos now — they go live on approval.</div>`:`<div class="alert alert-success">✅ Your listing is live on xairod.com</div>`}
+    <div class="card">
+      <div class="card-title">🏷️ Business Logo</div>
+      <div style="font-size:11px;color:var(--sub);margin-bottom:12px;">Shown on your listing. JPG, PNG or WebP — it is resized automatically.</div>
+      <div class="logo-row" id="logo-box"></div>
+    </div>
     <div class="card">
       <div class="card-title">📸 Business Photos</div>
-      <div style="font-size:11px;color:var(--sub);margin-bottom:14px;">Up to 6 photos · JPG/PNG/WebP · Max 5MB · First photo = cover image</div>
+      <div style="font-size:11px;color:var(--sub);margin-bottom:14px;">Up to 6 photos · JPG, PNG or WebP · resized automatically · The first photo is your cover — use ◀ ▶ or ★ to change it</div>
       <div class="img-grid" id="img-grid"></div>
     </div>
     <div class="card">
@@ -713,76 +1051,116 @@ async function renderListing(c){
       <div class="form-group"><label>Description</label><textarea id="l-desc" rows="4">${esc(BIZ.description||'')}</textarea></div>
       <button class="btn btn-primary btn-sm" onclick="saveListing()">Save Changes</button>
     </div>`;
-  renderImgGrid();
+  renderLogo();renderImgGrid();
+}
+
+function mkBtn(label,title,fn,disabled){
+  const b=document.createElement('button');b.type='button';b.textContent=label;b.title=title;b.setAttribute('aria-label',title);
+  b.disabled=!!disabled;b.addEventListener('click',fn);return b;
 }
 
 function renderImgGrid(){
-  const g=$('img-grid');if(!g) return;g.innerHTML='';
+  const g=$('img-grid');if(!g) return;g.replaceChildren();
   IMAGES.forEach((url,i)=>{
     const slot=document.createElement('div');slot.className='img-slot';
-    slot.innerHTML=`<img src="${url}" alt="Photo ${i+1}"/>${i===0?'<div class="img-cover-badge">COVER</div>':''}<button class="img-del" onclick="delImg('${url}')">×</button>`;
-    g.appendChild(slot);
+    const im=document.createElement('img');im.src=safeUrl(url);im.alt='Photo '+(i+1);im.loading='lazy';
+    im.addEventListener('error',()=>{im.style.display='none';slot.classList.add('img-broken');});
+    slot.appendChild(im);
+    if(i===0){const bd=document.createElement('div');bd.className='img-cover-badge';bd.textContent='COVER';slot.appendChild(bd);}
+    const del=document.createElement('button');del.type='button';del.className='img-del';del.textContent='×';del.title='Remove photo';del.setAttribute('aria-label','Remove photo');
+    del.addEventListener('click',()=>delImg(i));slot.appendChild(del);
+    const bar=document.createElement('div');bar.className='img-actions';
+    bar.appendChild(mkBtn('◀','Move earlier',()=>moveImg(i,-1),i===0));
+    bar.appendChild(mkBtn('★','Make cover',()=>makeCover(i),i===0));
+    bar.appendChild(mkBtn('▶','Move later',()=>moveImg(i,1),i===IMAGES.length-1));
+    slot.appendChild(bar);g.appendChild(slot);
   });
-  if(IMAGES.length<6){
+  if(IMAGES.length<MAX_PHOTOS){
     const add=document.createElement('label');add.className='img-add';
-    add.innerHTML=`<input type="file" accept="image/jpeg,image/png,image/webp" style="display:none;" onchange="uploadImg(this)"/><span>📷</span><p>Add Photo</p>`;
-    g.appendChild(add);
+    const inp=document.createElement('input');inp.type='file';inp.accept='image/jpeg,image/png,image/webp';inp.style.display='none';
+    inp.addEventListener('change',()=>uploadImg(inp,'photo'));
+    const sp=document.createElement('span');sp.textContent='＋';const p=document.createElement('p');p.textContent='Add Photo';
+    add.append(inp,sp,p);g.appendChild(add);
   }
 }
 
-async function uploadImg(input){
-  const file=input.files[0];if(!file) return;
-  if(file.size>5*1024*1024){showToast('Max 5MB','error');return;}
-  showToast('Uploading…','warn');
-  const ext=file.name.split('.').pop().toLowerCase().replace(/[^a-z0-9]/g,''); const fp=`${BIZ.id}/${crypto.randomUUID()}.${ext}`;
-  const{error}=await sb.storage.from('listing-images').upload(fp,file,{upsert:false});
-  if(error){showToast('Upload failed: '+error.message,'error');return;}
-  const{data:ud}=sb.storage.from('listing-images').getPublicUrl(fp);
-  IMAGES.push(ud.publicUrl);
-  // Save to business_accounts always
-  await sb.from('business_accounts').update({images:IMAGES}).eq('id',BIZ.id);
-  // Also save to listing if it exists
-  if(BIZ.listing_id){
-    await sb.from('listings').update({images:IMAGES}).eq('id',BIZ.listing_id);
-  } else {
-    // Try to find listing by business_id and update it
-    const{data:lst}=await sb.from('listings').select('id').eq('business_id',BIZ.id).limit(1);
-    if(lst?.[0]){
-      await sb.from('listings').update({images:IMAGES}).eq('id',lst[0].id);
-      // Cache listing_id
-      BIZ.listing_id=lst[0].id;
-    }
-  }
-  showToast('Photo uploaded ✓');renderImgGrid();
+function renderLogo(){
+  const box=$('logo-box');if(!box) return;box.replaceChildren();
+  const prev=document.createElement('div');prev.className='logo-prev';
+  if(LOGO){const im=document.createElement('img');im.src=safeUrl(LOGO);im.alt='Logo';im.addEventListener('error',()=>{im.remove();prev.textContent='🏢';});prev.appendChild(im);}
+  else prev.textContent='🏢';
+  const side=document.createElement('div');
+  const lab=document.createElement('label');lab.className='btn btn-primary btn-sm';lab.style.cursor='pointer';lab.textContent=LOGO?'Replace logo':'Upload logo';
+  const inp=document.createElement('input');inp.type='file';inp.accept='image/jpeg,image/png,image/webp';inp.style.display='none';
+  inp.addEventListener('change',()=>uploadImg(inp,'logo'));lab.appendChild(inp);side.appendChild(lab);
+  if(LOGO){const rm=mkBtn('Remove','Remove logo',removeLogo);rm.className='btn btn-sm';rm.style.marginLeft='8px';side.appendChild(rm);}
+  box.append(prev,side);
 }
 
-async function delImg(url){
-  IMAGES=IMAGES.filter(i=>i!==url);
-  // Save to business_accounts always
-  await sb.from('business_accounts').update({images:IMAGES}).eq('id',BIZ.id);
-  // Also save to listing if it exists
-  if(BIZ.listing_id){
-    await sb.from('listings').update({images:IMAGES}).eq('id',BIZ.listing_id);
-  } else {
-    // Try to find listing by business_id and update it
-    const{data:lst}=await sb.from('listings').select('id').eq('business_id',BIZ.id).limit(1);
-    if(lst?.[0]){
-      await sb.from('listings').update({images:IMAGES}).eq('id',lst[0].id);
-      // Cache listing_id
-      BIZ.listing_id=lst[0].id;
-    }
+async function uploadImg(input,kind){
+  const file=input.files&&input.files[0];input.value='';
+  if(!file) return;
+  if(kind==='photo'&&IMAGES.length>=MAX_PHOTOS){showToast('Maximum 6 photos','error');return;}
+  const prevImages=IMAGES.slice(),prevLogo=LOGO;
+  let uploaded=null;
+  try{
+    showToast('Optimising…','warn');
+    const p=await prepareImage(file,kind==='logo'?512:1600);
+    const fp=`${BIZ.id}/${crypto.randomUUID()}.${p.ext}`;
+    const{error}=await sb.storage.from('listing-images').upload(fp,p.blob,{upsert:false,contentType:p.type,cacheControl:'31536000'});
+    if(error) throw error;
+    uploaded=sb.storage.from('listing-images').getPublicUrl(fp).data.publicUrl;
+    if(kind==='logo') LOGO=uploaded; else IMAGES.push(uploaded);
+    const mode=await saveMedia();
+    if(kind==='logo'&&prevLogo) removeObjects([prevLogo]).catch(()=>{});
+    showToast(mode==='full'?(kind==='logo'?'Logo updated ✓':'Photo added ✓'):'Saved — it will appear on xairod.com once your listing is approved');
+  }catch(err){
+    IMAGES=prevImages;LOGO=prevLogo;
+    if(uploaded) removeObjects([uploaded]).catch(()=>{});
+    showToast(err&&err.message?err.message:'Upload failed','error');
   }
-  const fp=url.split('/listing-images/')[1];
-  if(fp) sb.storage.from('listing-images').remove([fp]);
-  showToast('Photo removed');renderImgGrid();
+  renderImgGrid();renderLogo();
+}
+
+async function delImg(i){
+  const url=IMAGES[i];if(!url) return;
+  if(!confirm('Remove this photo?')) return;
+  const prev=IMAGES.slice();IMAGES.splice(i,1);
+  try{await saveMedia();removeObjects([url]).catch(()=>{});showToast('Photo removed');}
+  catch(err){IMAGES=prev;showToast('Could not remove the photo','error');}
+  renderImgGrid();
+}
+
+async function moveImg(i,dir){
+  const j=i+dir;if(j<0||j>=IMAGES.length) return;
+  const prev=IMAGES.slice();[IMAGES[i],IMAGES[j]]=[IMAGES[j],IMAGES[i]];
+  try{await saveMedia();}catch(err){IMAGES=prev;showToast('Could not reorder','error');}
+  renderImgGrid();
+}
+
+async function makeCover(i){
+  if(i<=0) return;
+  const prev=IMAGES.slice();const[u]=IMAGES.splice(i,1);IMAGES.unshift(u);
+  try{await saveMedia();showToast('Cover photo updated ✓');}catch(err){IMAGES=prev;showToast('Could not change the cover','error');}
+  renderImgGrid();
+}
+
+async function removeLogo(){
+  const prev=LOGO;LOGO=null;
+  try{await saveMedia();if(prev) removeObjects([prev]).catch(()=>{});showToast('Logo removed');}
+  catch(err){LOGO=prev;showToast('Could not remove the logo','error');}
+  renderLogo();
 }
 
 async function saveListing(){
   const name=$('l-name').value.trim(),city=$('l-city').value.trim(),description=$('l-desc').value.trim();
-  await sb.from('business_accounts').update({name,city,description}).eq('id',BIZ.id);
-  if(BIZ.listing_id) await sb.from('listings').update({name,city,description}).eq('id',BIZ.listing_id);
+  if(!name){showToast('Business name is required','error');return;}
+  const a=await sb.from('business_accounts').update({name,city,description}).eq('id',BIZ.id);
+  if(a.error){showToast('Could not save: '+a.error.message,'error');return;}
+  let live=false;
+  if(BIZ.listing_id){const r=await sb.from('listings').update({name,city,description}).eq('id',BIZ.listing_id);live=!r.error;}
   BIZ={...BIZ,name,city,description};$('sb-biz-name').textContent=name;
-  showToast('Listing saved and live on Xairod');
+  showToast(live?'Saved — live on Xairod ✓':'Saved. Public listing details update after admin review.');
 }
 
 // ── MESSAGES ──────────────────────────────────────────────────────────────────
@@ -836,7 +1214,7 @@ async function uploadBizFile(file){
   const ALLOWED=['jpg','jpeg','png','gif','webp','pdf','doc','docx','txt'];
   if(!ALLOWED.includes(ext)){showToast('File type not allowed','error');return null;}
   const fp=`chat/${BIZ.id}/${crypto.randomUUID()}.${ext}`;
-  for(const bucket of ['chat-files','listing-images']){
+  for(const bucket of ['chat-files']){
     const{error}=await sb.storage.from(bucket).upload(fp,file,{upsert:false,contentType:file.type});
     if(!error){
       const{data:ud}=sb.storage.from(bucket).getPublicUrl(fp);
